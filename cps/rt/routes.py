@@ -234,19 +234,19 @@ def cover(book_id):
 @d.viewer_required
 def page_image(book_id, book_format, index):
     book_format = book_format.lower()
-    path = d._comic_archive_path(book_id, book_format)
+    path = d._comic_archive_path(book_id, book_format, check_exists=False)
     if not path:
         abort(404)
     size = max(800, min(2400, request.args.get("size", 1600, type=int)))
     try:
-        stamp = os.stat(path)
+        stamp = d.page_io.run(os.stat, path)
         etag = f"rt-page-{book_id}-{book_format}-{stamp.st_mtime_ns}-{stamp.st_size}-{index}-{size}"
         if request.if_none_match.contains(etag):
             return cached_image(b"", etag)
         if book_format == "pdf":
-            data, _ = d.pdf_pages.read_page(path, index, size)
+            data, _ = d.page_io.read(d.pdf_pages.read_page, path, index, size)
         else:
-            data, _ = d.comic_pages.read_page(path, index, d.config.config_rarfile_location)
+            data, _ = d.page_io.read(d.comic_pages.read_page, path, index, d.config.config_rarfile_location)
         return cached_image(jpeg(data, size), etag)
     except IndexError:
         abort(404)

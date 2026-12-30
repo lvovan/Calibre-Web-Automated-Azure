@@ -49,6 +49,7 @@ from . import magic_shelf
 from . import comic_pages as comic_archive
 from . import epub_resources
 from . import pdf_pages
+from . import page_io
 from .render_template import render_title_template
 from .kobo_sync_status import change_archived_books
 from . import limiter
@@ -2050,8 +2051,12 @@ def epub_resource(book_id, book_format, version, resource):
     return response
 
 
-def _comic_archive_path(book_id, book_format):
-    """Returns the local path of a comic archive the current user may read, or None."""
+def _comic_archive_path(book_id, book_format, check_exists=True):
+    """Returns the local path of a comic archive the current user may read, or None.
+
+    Page requests pass check_exists=False: they open the file off the event loop, where a stalled
+    network share can't freeze the server.
+    """
     book_format = book_format.lower()
     if book_format not in PAGED_FORMATS or config.config_use_google_drive:
         return None
@@ -2062,21 +2067,29 @@ def _comic_archive_path(book_id, book_format):
     if not data:
         return None
     path = os.path.join(config.get_book_path(), book.path, data.name + "." + book_format)
-    return path if os.path.isfile(path) else None
+    return path if not check_exists or os.path.isfile(path) else None
+
+
+@web.app_errorhandler(page_io.PageTimeout)
+def page_read_timeout(ex):
+    log.warning("Timed out reading a book for %s: %s", request.path, ex)
+    response = make_response(_("Reading the book took too long. Please try again."), 503)
+    response.headers["Retry-After"] = "10"
+    return response
 
 
 @web.route("/comic/<int:book_id>/<book_format>/pages")
 @login_required_if_no_ano
 @viewer_required
 def comic_pages(book_id, book_format):
-    path = _comic_archive_path(book_id, book_format)
+    path = _comic_archive_path(book_id, book_format, check_exists=False)
     if not path:
         abort(404)
     try:
         if book_format.lower() == "pdf":
-            pages = pdf_pages.list_pages(path)
+            pages = page_io.read(pdf_pages.list_pages, path)
         else:
-            pages = comic_archive.list_pages(path, config.config_rarfile_location)
+            pages = page_io.read(comic_archive.list_pages, path, config.config_rarfile_location)
     except (comic_archive.ComicArchiveError, pdf_pages.PdfPageError, OSError) as ex:
         log.warning("Comic reader cannot list pages of book %s: %s", book_id, ex)
         abort(404)
@@ -2089,11 +2102,11 @@ def comic_pages(book_id, book_format):
 @login_required_if_no_ano
 @viewer_required
 def comic_page(book_id, book_format, index):
-    path = _comic_archive_path(book_id, book_format)
+    path = _comic_archive_path(book_id, book_format, check_exists=False)
     if not path:
         abort(404)
     try:
-        stat = os.stat(path)
+        stat = page_io.run(os.stat, path)
         is_pdf = book_format.lower() == "pdf"
         size = pdf_pages.clamp_size(request.args.get("size")) if is_pdf else None
         etag = f"{stat.st_mtime_ns:x}-{stat.st_size:x}-{index}" + (f"-{size}" if is_pdf else "")
@@ -2101,9 +2114,9 @@ def comic_page(book_id, book_format, index):
             response = make_response("", 304)
         else:
             if is_pdf:
-                data, mime = pdf_pages.read_page(path, index, size)
+                data, mime = page_io.read(pdf_pages.read_page, path, index, size)
             else:
-                data, mime = comic_archive.read_page(path, index, config.config_rarfile_location)
+                data, mime = page_io.read(comic_archive.read_page, path, index, config.config_rarfile_location)
             response = make_response(data)
             response.mimetype = mime
     except IndexError:
@@ -3045,25 +3058,26 @@ def read_book(book_id, book_format):
         # image per page from the server; other PDFs open in pdf.js. ?mode= overrides the choice.
         mode = request.args.get("mode")
         pdf_path = _comic_archive_path(book_id, "pdf") if pdf_pages.available else None
+        # Read before waiting below: other requests close the shared database session meanwhile.
+        book_title = title = book.title
+        if len(book.series):
+            title = title + " - " + book.series[0].name
+            if book.series_index:
+                title = title + " #" + f"{book.series_index:.2f}".rstrip('0').rstrip('.')
         if pdf_path and mode != "pdfjs":
             try:
-                paged = mode == "pages" or pdf_pages.is_image_only(pdf_path)
+                paged = mode == "pages" or page_io.read(pdf_pages.is_image_only, pdf_path)
             except (pdf_pages.PdfPageError, OSError) as ex:
                 log.warning("Page-by-page reader cannot open PDF %s: %s", book_id, ex)
                 paged = False
             if paged:
                 log.debug("Start page-by-page pdf reader for %d", book_id)
-                title = book.title
-                if len(book.series):
-                    title = title + " - " + book.series[0].name
-                    if book.series_index:
-                        title = title + " #" + f"{book.series_index:.2f}".rstrip('0').rstrip('.')
                 return render_title_template('readcbr.html', comicfile=str(book_id), title=title,
                                              extension="pdf", bookmark=bookmark, progress_sync=progress_sync,
                                              pdfjs_url=url_for('web.read_book', book_id=book_id,
                                                                book_format='pdf', mode='pdfjs'))
         log.debug("Start pdf reader for %d", book_id)
-        return render_title_template('readpdf.html', pdffile=book_id, title=book.title,
+        return render_title_template('readpdf.html', pdffile=book_id, title=book_title,
                                      progress_sync=progress_sync,
                                      pages_url=url_for('web.read_book', book_id=book_id, book_format='pdf',
                                                        mode='pages') if pdf_path else None)

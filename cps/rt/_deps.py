@@ -5,7 +5,7 @@
 """The only adapter between the RT interface and application internals."""
 
 from .. import calibre_db, config, db, ub, logger, constants
-from .. import comic_pages, epub_resources, pdf_pages, magic_shelf
+from .. import comic_pages, epub_resources, page_io, pdf_pages, magic_shelf
 from ..cw_login import current_user
 from ..pagination import Pagination
 from ..usermanagement import login_required_if_no_ano
@@ -14,7 +14,7 @@ from ..shelf import check_shelf_view_permissions
 from ..search import library_search_error
 
 __all__ = ["calibre_db", "config", "db", "ub", "constants", "comic_pages", "epub_resources",
-           "pdf_pages", "current_user", "Pagination", "login_required_if_no_ano", "viewer_required",
+           "page_io", "pdf_pages", "current_user", "Pagination", "login_required_if_no_ano", "viewer_required",
            "_epub_path", "_comic_archive_path", "oauth_bb", "feature_support",
            "check_shelf_view_permissions", "library_search_error", "log", "bookmark", "shelves",
            "magic_shelf", "magic_shelves"]

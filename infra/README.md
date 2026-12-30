@@ -102,6 +102,17 @@ links that hash to the book so both sides stay in sync from then on.
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true` | Mounts persistent `/home`, which holds `/config`. |
 | `CWA_ALLOWED_HOSTS` | `CUSTOM_DOMAIN_NAME` (only when set) | Returns 404 for any other `Host`, which blocks the default `*.azurewebsites.net` hostname. See step 4. |
 
+### Staying responsive on a slow share
+
+The `cwa-watchdog` service restarts the web server when `/health` gets no answer at all, after writing the stacks of all threads to the console log. Comic and image-only PDF pages are read with a time limit, from a local copy of the open book. These optional app settings tune both:
+
+| App setting | Default | Effect |
+|---|---|---|
+| `CWA_PAGE_TIMEOUT` | `30` | Seconds a page request waits for the file before answering 503. |
+| `CWA_PAGE_CACHE_MB` | `1024` with `NETWORK_SHARE_MODE`, else `0` | Local disk used to cache open books. `0` disables the cache. |
+| `CWA_WATCHDOG_INTERVAL` | `30` | Seconds between health checks. |
+| `CWA_WATCHDOG_FAILURES` | `4` | Failed checks in a row before a restart. |
+
 On App Service (`WEBSITE_SITE_NAME` is set), `cwa-init` refuses to start if `/calibre-library` isn't an Azure Files (network) mount, or if `/config` is neither a mount nor on persistent `/home`. This prevents data from being silently written to ephemeral disk, including the anonymous volume Docker creates for `/calibre-library` when no share is mounted.
 
 ### Slimmer image

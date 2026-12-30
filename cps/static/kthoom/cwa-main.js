@@ -20,7 +20,6 @@ import { FitMode } from './book-viewer-types.js';
 const cfg = window.cwaComic;
 
 const PREFETCH_PAGES = 2;
-const BOOKMARK_DEBOUNCE_MS = 1000;
 
 config
   .set('PATH_TO_BITJS', cfg.staticBase + 'bitjs/')
@@ -82,20 +81,23 @@ function savedPage(book) {
   return Number.isInteger(n) && n >= 0 ? n : -1;
 }
 
+const bookmarkWriter = window.CwaProgressSync.throttle((pageNum, keepalive) => {
+  const body = new URLSearchParams({ csrf_token: cfg.csrfToken, bookmark: String(pageNum) });
+  fetch(cfg.bookmarkUrl, { method: 'POST', body, credentials: 'same-origin', keepalive })
+    .catch(err => console.error('Could not save bookmark', err));
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') bookmarkWriter.flush();
+});
+window.addEventListener('pagehide', () => bookmarkWriter.flush());
+
 let bookmarksEnabled = false;
-let bookmarkTimer = null;
 function saveBookmark(pageNum) {
   if (!bookmarksEnabled) return;
   const book = app.readingStack_.getCurrentBook();
   const total = book ? book.getNumberOfPages() : 0;
   if (sync && total > 0) sync.save(String(pageNum + 1), (pageNum + 1) / total);
-  if (!cfg.useBookmarks) return;
-  clearTimeout(bookmarkTimer);
-  bookmarkTimer = setTimeout(() => {
-    const body = new URLSearchParams({ csrf_token: cfg.csrfToken, bookmark: String(pageNum) });
-    fetch(cfg.bookmarkUrl, { method: 'POST', body, credentials: 'same-origin' })
-      .catch(err => console.error('Could not save bookmark', err));
-  }, BOOKMARK_DEBOUNCE_MS);
+  if (cfg.useBookmarks) bookmarkWriter.queue(pageNum);
 }
 
 /** @type {string[]} */

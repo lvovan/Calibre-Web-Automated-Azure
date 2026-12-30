@@ -6,8 +6,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # See CONTRIBUTORS for full list of authors.
 
+import faulthandler
 import os
+import signal
 import sys
+
+# The watchdog sends SIGUSR1 to a server that stopped answering, to log where it hangs.
+if hasattr(signal, "SIGUSR1"):
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
 
 
 # Add local path to sys.path, so we can import cps

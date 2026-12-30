@@ -53,7 +53,7 @@ def rt_app(tmp_path, monkeypatch):
     d = types.ModuleType(name + ".rt._deps")
     monkeypatch.setitem(sys.modules, name + ".rt._deps", d)
     d.constants = load(name + ".constants", REPO / "cps" / "constants.py")
-    for module in ("epub_resources", "comic_pages", "pdf_pages"):
+    for module in ("epub_resources", "comic_pages", "pdf_pages", "page_io"):
         setattr(d, module, load(name + "." + module, REPO / "cps" / (module + ".py")))
     d.Pagination = load(name + ".pagination", REPO / "cps" / "pagination.py").Pagination
     state = SimpleNamespace(viewer=True, authenticated=True, visible=True, download=True)

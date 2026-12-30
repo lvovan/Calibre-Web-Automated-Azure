@@ -10,7 +10,38 @@
 
     const DEVICE_KEY = "cwa.reader.deviceId";
     const SAVE_DELAY_MS = 3000;
+    // Page turns write to a database that may live on a network share: at most one write per interval.
+    const SAVE_INTERVAL_MS = 15000;
     const CHECK_INTERVAL_MS = 60000;
+
+    function saveDelay(lastWrite) {
+        return Math.max(SAVE_DELAY_MS, lastWrite + SAVE_INTERVAL_MS - Date.now());
+    }
+
+    /**
+     * Rate limits writes of a changing value; only the latest value is written.
+     * @param {function(value, boolean)} write Called with the value and whether the page is closing.
+     * @returns {{queue: function(value), flush: function()}}
+     */
+    function throttle(write) {
+        let timer = null;
+        let latest;
+        let lastWrite = 0;
+        function send(closing) {
+            if (timer === null) return;
+            clearTimeout(timer);
+            timer = null;
+            lastWrite = Date.now();
+            write(latest, closing);
+        }
+        return {
+            queue(value) {
+                latest = value;
+                if (timer === null) timer = setTimeout(() => send(false), saveDelay(lastWrite));
+            },
+            flush() { send(true); }
+        };
+    }
 
     function storageGet(key) {
         try { return root.localStorage.getItem(key); } catch (error) { return null; }
@@ -171,6 +202,7 @@
         let pending = null;
         let timer = null;
         let inflight = null;
+        let lastSent = 0;
         let errorShown = false;
         let prompt = null;
 
@@ -238,6 +270,7 @@
             if (!pending) return inflight || Promise.resolve(known);
             const body = pending;
             pending = null;
+            lastSent = Date.now();
             inflight = request("PUT", body, keepalive).then(state => {
                 known = state;
                 errorShown = false;
@@ -259,8 +292,7 @@
                 percentage = Math.max(0, Math.min(1, Number(percentage) || 0));
                 if (!pending && known && known.progress === progress) return;
                 pending = {progress, percentage, device: config.device, device_id: id};
-                clearTimeout(timer);
-                timer = setTimeout(() => send(false), SAVE_DELAY_MS);
+                if (timer === null) timer = setTimeout(() => send(false), saveDelay(lastSent));
             },
             flush() { return send(true); },
             /** Fetches the server state and offers to jump if another device is further along in time. */
@@ -333,6 +365,6 @@
     }
 
     root.CwaProgressSync = {
-        create, localPositionIsCurrent, xpointerFromNode, parseXPointer, resolveXPointer, parsePage, percentText
+        create, throttle, localPositionIsCurrent, xpointerFromNode, parseXPointer, resolveXPointer, parsePage, percentText
     };
 })(typeof window !== "undefined" ? window : globalThis);

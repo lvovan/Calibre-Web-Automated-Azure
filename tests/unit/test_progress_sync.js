@@ -120,6 +120,33 @@ test("saves are debounced, deduplicated and sent with the CSRF token and device 
     assert.equal(h.session.state.timestamp, 20);
 });
 
+test("page turns write at most once per interval, keeping the latest position", async () => {
+    let clock = 1000000;
+    const timers = [];
+    const writes = [];
+    const sync = load({
+        Date: {now: () => clock},
+        setTimeout: (fn, delay) => { timers.push({fn, delay}); return timers.length; },
+        clearTimeout: () => {}
+    });
+    const writer = sync.throttle((value, closing) => writes.push([value, closing]));
+
+    writer.queue(1);
+    writer.queue(2);
+    assert.deepEqual(timers.map(t => t.delay), [3000]);
+    timers.shift().fn();
+    assert.deepEqual(writes, [[2, false]]);
+
+    clock += 5000;
+    writer.queue(3);
+    writer.queue(4);
+    assert.deepEqual(timers.map(t => t.delay), [10000]);
+    writer.flush();  // the page is closing: don't wait
+    assert.deepEqual(writes, [[2, false], [4, true]]);
+    writer.flush();
+    assert.equal(writes.length, 2);
+});
+
 test("newer progress from another device prompts to jump; own progress does not", async () => {
     const h = sessionHarness({progress: "3", percentage: 0.1, timestamp: 10, device_id: "device-1"});
     h.setResponse({progress: "3", percentage: 0.1, timestamp: 10, device_id: "device-1"});
